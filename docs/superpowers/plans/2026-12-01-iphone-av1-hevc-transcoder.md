@@ -12,6 +12,9 @@
 
 ## Global Constraints
 
+- **Nothing is compiled or tested on the user's PC (user's decision: the PC is slow).** No local Swift toolchain, no local test runs, no local video encoding. The PC only edits files and runs `git`/`gh`. Every "Run" step below means: commit, push, `gh run watch --exit-status`, and read the failing job's log with `gh run view --log-failed`.
+- Test fixtures are generated in CI by `scripts/make-fixtures.sh` (ffmpeg + libsvtav1 on the runner) and are not committed.
+
 - iOS deployment target 17.0; bundle id `io.github.fengisgod.hwacc`; app name `HWAcc`.
 - TCP port 5555 on the phone; PC uses `iproxy 5555 5555` and connects to `127.0.0.1:5555`.
 - Wire protocol: PC→phone = one JSON line `{"v":1,"bitrate":…,"keyint":…}\n` then raw IVF; phone→PC = HEVC Annex B with VPS/SPS/PPS before every keyframe.
@@ -34,21 +37,19 @@
 
 ---
 
-### Task 1: Local Swift toolchain + repo + CI skeleton
+### Task 1: Repo + CI skeleton
 
 **Files:**
 - Create: `.gitignore`, `README.md` (short: what it is, setup, `yt4k` usage — filled out in Task 8), `HWCore/Package.swift`, `HWCore/Sources/HWCore/HWCore.swift` (empty namespace `public enum HWCoreVersion { public static let string = "0.1.0" }`), `HWCore/Tests/HWCoreTests/SmokeTests.swift`, `.github/workflows/ci.yml`
 
-- [ ] **Step 1:** Install Swift for Linux in user space with swiftly (`~/.local/share/swiftly`), latest 6.x release. Verify: `swift --version` prints 6.x.
 - [ ] **Step 2:** Write `SmokeTests.testVersion` asserting `HWCoreVersion.string == "0.1.0"`; `Package.swift` swift-tools 5.9, platforms iOS 17 / macOS 14, library `HWCore`, test target `HWCoreTests` with `resources: [.copy("Fixtures")]`.
-- [ ] **Step 3:** Run `swift test --package-path HWCore`. Expected: 1 test passed.
-- [ ] **Step 4:** `ci.yml` jobs: `swift-linux` (ubuntu-latest, `swift-actions/setup-swift` or the swift docker image, `swift test --package-path HWCore`), `python` (ubuntu-latest, `python3 -m unittest discover -s pc/tests` — tolerate missing dir until Task 6 by `if [ -d pc/tests ]`). iOS job comes in Task 5.
+- [ ] **Step 4:** `ci.yml` jobs: `swift-linux` (ubuntu-latest, `swift:6.0` container or `swift-actions/setup-swift`; `apt-get install -y ffmpeg`; `scripts/make-fixtures.sh`; `swift test --package-path HWCore`), `python` (ubuntu-latest, `python3 -m unittest discover -s pc/tests` — tolerate missing dir until Task 6 by `if [ -d pc/tests ]`). iOS job comes in Task 5.
 - [ ] **Step 5:** `gh repo create FengIsGod/hwacc --public --source . --push`. Verify `gh run watch` shows CI green.
 - [ ] **Step 6:** Commit (already pushed in step 5; commit before pushing).
 
 ### Task 2: IVF streaming reader
 
-**Files:** Create `HWCore/Sources/HWCore/IVF.swift`, `HWCore/Tests/HWCoreTests/IVFTests.swift`, fixtures `HWCore/Tests/HWCoreTests/Fixtures/av1_8bit.ivf` (128×72, 10 frames, 60 fps, libsvtav1 `-pix_fmt yuv420p`) and `av1_10bit.ivf` (same, `yuv420p10le`), plus `Fixtures/README.md` with the exact ffmpeg commands and ffprobe output used.
+**Files:** Create `HWCore/Sources/HWCore/IVF.swift`, `HWCore/Tests/HWCoreTests/IVFTests.swift`, `scripts/make-fixtures.sh` which writes `HWCore/Tests/HWCoreTests/Fixtures/av1_8bit.ivf` (128×72, 10 frames, 60 fps, libsvtav1 `-pix_fmt yuv420p`) and `av1_10bit.ivf` (same, `yuv420p10le`) and prints their ffprobe stream info into the CI log; `Fixtures/` is git-ignored except a `.gitkeep`.
 
 **Interfaces — Produces:**
 ```swift
@@ -63,7 +64,7 @@ IVF layout: `DKIF`, u16 version 0, u16 header len 32, fourcc, u16 w, u16 h, u32 
 - [ ] **Step 1: Tests:** `testParsesFixtureHeader` (fourcc `AV01`, 128, 72, frames 10); `testParsesAllFrames` (10 `.frame` events, pts 0…9 strictly increasing, first frame non-empty); `testByteByByteFeedingMatchesWholeFeed` (events identical); `testRejectsBadSignature` (`IVFError.badSignature`); `testRejectsOversizedFrame` (reader with `maxFrameSize: 10` → `.frameTooLarge`).
 - [ ] **Step 2:** Run, expect compile failure.
 - [ ] **Step 3:** Implement `IVFReader` with an internal pending buffer; consume only complete units; never copy a frame payload more than once.
-- [ ] **Step 4:** `swift test --package-path HWCore` passes.
+- [ ] **Step 4:** Push; CI `swift-linux` job passes.
 - [ ] **Step 5:** Commit `feat(core): IVF streaming reader`.
 
 ### Task 3: AV1 sequence header → av1C
@@ -88,7 +89,7 @@ public enum AV1 {
 ```
 Parse per AV1 spec §5.3 (OBU header, `obu_has_size_field` leb128, extension byte) and §5.5 (sequence_header_obu through color_config). Unspecified color (`color_description_present_flag = 0`) → 2/2/2. `av1C` = `0x81`, `profile<<5 | level`, `tier<<7 | high_bitdepth<<6 | twelve_bit<<5 | mono<<4 | ssx<<3 | ssy<<2 | csp`, `0x00`, then `obu`.
 
-- [ ] **Step 1: Tests:** `test8bitFixture` (profile 0, bitDepth 8, subsampling true/true, maxWidth ≥128, maxHeight ≥72, obu first byte `0x0A`); `test10bitFixture` (bitDepth 10); `testAv1CLayout` (byte0 `0x81`, byte1 `== profile<<5|level`, total length `4 + obu.count`, suffix equals `obu`); `testFrameWithoutSequenceHeaderReturnsNil` (2nd frame of fixture → nil, assuming svt only emits it on keyframes — check with fixture and adjust to a hand-built temporal delimiter OBU `12 00` if not); `testTruncatedThrows` (first 5 bytes of the OBU → `.truncated`).
+- [ ] **Step 1: Tests:** `test8bitFixture` (profile 0, bitDepth 8, level/tier asserted against the values the fixture script's ffprobe output prints in CI, subsampling true/true, maxWidth ≥128, maxHeight ≥72, obu first byte `0x0A`); `test10bitFixture` (bitDepth 10); `testAv1CLayout` (byte0 `0x81`, byte1 `== profile<<5|level`, total length `4 + obu.count`, suffix equals `obu`); `testFrameWithoutSequenceHeaderReturnsNil` (2nd frame of fixture → nil, assuming svt only emits it on keyframes — check with fixture and adjust to a hand-built temporal delimiter OBU `12 00` if not); `testTruncatedThrows` (first 5 bytes of the OBU → `.truncated`).
 - [ ] **Step 2:** Run, expect failure. **Step 3:** Implement. **Step 4:** Pass.
 - [ ] **Step 5:** Commit `feat(core): AV1 sequence header parser and av1C`.
 
@@ -162,7 +163,7 @@ def config_line(bitrate: int = 45_000_000, keyint: int = 120) -> bytes
 Selection rules: video = `vcodec` starts with `av01`, `height <= max_height`; sort by (height, fps, matching dynamic range: SDR unless `want_hdr`, tbr). If `want_hdr` but no HDR AV1, fall back to SDR. Audio: prefer `acodec == "opus"`, highest `abr`. fps: 59.94-ish values (`abs(fps-59.94)<0.01`) → `Fraction(60000,1001)`, 29.97 → `30000,1001`, 23.976 → `24000,1001`, else `Fraction(round(fps))`. Headers passed to ffmpeg as one `-headers` string with `\r\n`-joined `Key: Value` lines.
 
 - [ ] **Step 1: Tests:** `parse_start` cases above incl. `"1:75"`→ValueError; `test_selects_av1_2160p60_sdr`; `test_hdr_preference`; `test_hdr_falls_back_to_sdr`; `test_no_av1_raises` (info with only vp9/avc1 → `NoAV1Error` whose message contains `"no AV1"`); `test_prefers_opus`; `test_sender_cmd` (contains `-ss`, `"12.5"`, `-c:v copy`, `-f ivf`, `pipe:1`, and `-ss` precedes `-i`); `test_muxer_uses_source_fps` (30 → `"30"`, 59.94 → `"60000/1001"` right after `-framerate`); `test_mpv_cmd_uses_vaapi`; `test_config_line` (`b'{"v": 1, "bitrate": 45000000, "keyint": 120}\n'` parsed equals dict, ends with `\n`).
-- [ ] **Step 2:** `python3 -m unittest discover -s pc/tests` fails. **Step 3:** Implement. **Step 4:** Passes.
+- [ ] **Step 2–4:** Write tests and implementation; push; CI `python` job passes.
 - [ ] **Step 5:** Commit `feat(pc): yt4k format selection and command building`.
 
 ### Task 7: `yt4k` runner, `--check`, fake phone
@@ -174,23 +175,22 @@ Selection rules: video = `vcodec` starts with `av01`, `height <= max_height`; so
 def check(which=shutil.which, run=subprocess.run) -> list[str]   # problems; [] = OK. Checks iproxy, idevice_id, ffmpeg, yt-dlp, mpv; idevice_id -l non-empty; TCP connect to 127.0.0.1:5555
 def ensure_iproxy(port: int = 5555) -> subprocess.Popen | None   # start `iproxy 5555 5555` if 127.0.0.1:5555 refuses; None if already reachable
 def run_pipeline(sender: list[str], muxer: list[str], player: list[str], host: str, port: int, config: bytes, input_path: str | None = None) -> int
-def selftest(host, port) -> int                                   # 10 s 3840x2160@60 testsrc2 → libsvtav1 IVF cached in ~/.cache/yt4k/selftest.ivf; prints fps; ffprobe frame count == 600
+def selftest(host, port) -> int                                   # downloads release asset selftest-2160p60.ivf (10 s 3840x2160@60 AV1, made in CI) to ~/.cache/yt4k/ once; output counted by parsing Annex B NAL headers in Python (no local decode); prints fps; expects 600 frames
 def main(argv: list[str] | None = None) -> int                    # yt4k URL [START] [--hdr] [--bitrate N] | --check | --selftest [--host H --port P]
 ```
 `run_pipeline`: socket connect; send config; thread A copies sender stdout → socket then `shutdown(SHUT_WR)`; thread B copies socket → muxer stdin, closes it on EOF; muxer stdout → player stdin (direct pipe). Peer close before sender EOF → print `phone closed the connection`, terminate all children, return 2. Player exit → terminate everything, return player code. SIGINT → same teardown.
 `fake_phone.py --port P [--close-after N]`: TCP server; reads config line, pipes IVF into `ffmpeg -f ivf -i pipe:0 -c:v libx265 -preset ultrafast -x265-params bframes=0 -f hevc pipe:1` (or `hevc_vaapi` with `--vaapi`), writes output back; `--close-after N` closes after N bytes of input.
 
-- [ ] **Step 1: Tests:** `test_check_reports_missing_iproxy` (fake `which` returning None for iproxy → problem text contains `sudo apt install libusbmuxd-tools`); `test_check_reports_no_device` (fake `run` with empty stdout → contains `connect the iPhone`); `test_pipeline_roundtrip_with_fake_phone` (start fake phone on a free port, sender = `ffmpeg` reading `HWCore/Tests/HWCoreTests/Fixtures/av1_8bit.ivf` as IVF copy, muxer without audio variant, player = `cat > tmpfile`; ffprobe tmpfile → codec `hevc`, 10 frames); `test_fake_phone_early_close_tears_down` (`--close-after 100` → return 2 within 5 s, no child alive).
+- [ ] **Step 1: Tests:** `test_check_reports_missing_iproxy` (fake `which` returning None for iproxy → problem text contains `sudo apt install libusbmuxd-tools`); `test_check_reports_no_device` (fake `run` with empty stdout → contains `connect the iPhone`); `test_pipeline_roundtrip_with_fake_phone` (CI `python` job installs ffmpeg and runs `scripts/make-fixtures.sh` first; start fake phone on a free port, sender = `ffmpeg` reading `HWCore/Tests/HWCoreTests/Fixtures/av1_8bit.ivf` as IVF copy, muxer without audio variant, player = `cat > tmpfile`; ffprobe tmpfile → codec `hevc`, 10 frames); `test_fake_phone_early_close_tears_down` (`--close-after 100` → return 2 within 5 s, no child alive).
   Note: `muxer_cmd` needs an audio-less variant for tests — add `audio: bool = True` parameter to `muxer_cmd` in Task 6's file and a test for it here.
 - [ ] **Step 2:** Fail. **Step 3:** Implement. **Step 4:** Pass.
-- [ ] **Step 5:** Manual: `pc/fake_phone.py --port 5555 --vaapi &` then `pc/yt4k <real 4K60 URL> 1:00` plays in mpv (proves the PC side end to end without the iPhone; fps may be < 60 because the fake phone encodes in software/vaapi — fine).
 - [ ] **Step 6:** Commit `feat(pc): yt4k runner, check, selftest, fake phone`.
 
 ### Task 8: Release v0.1 + on-device verification
 
 **Files:** Modify `README.md` (setup: apt install line, sideload with SideStore/AltStore/Sideloadly, first run `yt4k --check`, `yt4k --selftest`, usage, troubleshooting: 7-day re-sign, keep app foreground, `--profile=fast`), optional `pc/install.sh` (symlink `pc/yt4k` into `~/.local/bin`).
 
-- [ ] **Step 1:** README + install script; commit; tag `v0.1.0`; push tag; `gh run watch` on release workflow; `gh release view v0.1.0` lists `HWAcc.ipa`.
+- [ ] **Step 1:** README + install script; `release.yml` also generates `selftest-2160p60.ivf` (`testsrc2` 3840x2160@60, 10 s, libsvtav1 preset 10) and attaches it with the IPA; commit; tag `v0.1.0`; push tag; `gh run watch` on release workflow; `gh release view v0.1.0` lists `HWAcc.ipa` and `selftest-2160p60.ivf`.
 - [ ] **Step 2 (user):** install apt packages, sideload IPA, open app, read the capability lines (AV1 HW decode must say yes).
 - [ ] **Step 3 (user + Claude):** `yt4k --check` → no problems; `yt4k --selftest` → ≥ 60 fps, 600 frames. If not, debug from app log + selftest output.
 - [ ] **Step 4 (user):** success criteria 2 and 3 from the spec with a real 2160p60 video.
