@@ -6,3 +6,4 @@ build/
 __pycache__/
 HWCore/Tests/HWCoreTests/Fixtures/*
 !HWCore/Tests/HWCoreTests/Fixtures/.gitkeep
+App/Info.plist

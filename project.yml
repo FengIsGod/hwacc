@@ -1,0 +1,36 @@
+name: HWAcc
+options:
+  bundleIdPrefix: io.github.fengisgod
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  HWCore:
+    path: HWCore
+targets:
+  HWAcc:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: HWCore
+    scheme: {}
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: HWAcc
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: HWAcc receives video from your PC over USB.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.fengisgod.hwacc
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""

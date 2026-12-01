@@ -26,3 +26,24 @@ jobs:
         run: if [ -f scripts/make-fixtures.sh ]; then bash scripts/make-fixtures.sh; fi
       - name: unittest
         run: if [ -d pc/tests ]; then cd pc && python3 -m unittest discover -s tests -v; else echo "no pc tests yet"; fi
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project HWAcc.xcodeproj -scheme HWAcc -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/HWAcc.app Payload/
+          zip -qry HWAcc.ipa Payload && unzip -l HWAcc.ipa | grep -E "HWAcc.app/HWAcc$"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HWAcc-ipa
+          path: HWAcc.ipa
