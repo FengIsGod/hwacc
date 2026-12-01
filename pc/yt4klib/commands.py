@@ -60,7 +60,10 @@ def muxer_cmd(sel: Selection, start: float, audio: bool = True) -> list[str]:
 
 
 def mpv_cmd(title: str) -> list[str]:
-    return ["mpv", "--hwdec=vaapi", "--cache=yes", "--demuxer-max-bytes=256MiB",
+    # mpv's default Vulkan renderer cannot import VAAPI frames on the RX 550 (no DMA-BUF import), so
+    # it silently falls back to software decoding. OpenGL (EGL) imports them zero-copy; vaapi-copy
+    # is far too slow for 4K60.
+    return ["mpv", "--hwdec=vaapi", "--vo=gpu", "--gpu-api=opengl", "--cache=yes", "--demuxer-max-bytes=256MiB",
             f"--force-media-title={title}", "-"]
 
 
