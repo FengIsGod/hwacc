@@ -1,0 +1,151 @@
+{
+ "id": "REALHDR0001",
+ "title": "COSTA RICA IN 4K 60fps HDR (ULTRA HD)",
+ "duration": 314,
+ "formats": [
+  {
+   "format_id": "140-drc",
+   "ext": "m4a",
+   "vcodec": "none",
+   "acodec": "mp4a.40.2",
+   "width": null,
+   "height": null,
+   "fps": null,
+   "dynamic_range": null,
+   "tbr": 129.492,
+   "abr": 129.492,
+   "protocol": "https",
+   "url": "https://media.example/140-drc",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "251-drc",
+   "ext": "webm",
+   "vcodec": "none",
+   "acodec": "opus",
+   "width": null,
+   "height": null,
+   "fps": null,
+   "dynamic_range": null,
+   "tbr": 132.7,
+   "abr": 132.7,
+   "protocol": "https",
+   "url": "https://media.example/251-drc",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "140",
+   "ext": "m4a",
+   "vcodec": "none",
+   "acodec": "mp4a.40.2",
+   "width": null,
+   "height": null,
+   "fps": null,
+   "dynamic_range": null,
+   "tbr": 129.492,
+   "abr": 129.492,
+   "protocol": "https",
+   "url": "https://media.example/140",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "251",
+   "ext": "webm",
+   "vcodec": "none",
+   "acodec": "opus",
+   "width": null,
+   "height": null,
+   "fps": null,
+   "dynamic_range": null,
+   "tbr": 132.567,
+   "abr": 132.567,
+   "protocol": "https",
+   "url": "https://media.example/251",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "700",
+   "ext": "mp4",
+   "vcodec": "av01.0.12M.10.0.110.09.16.09.0",
+   "acodec": "none",
+   "width": 2560,
+   "height": 1440,
+   "fps": 60,
+   "dynamic_range": "HDR10",
+   "tbr": 13983.203,
+   "abr": 0,
+   "protocol": "https",
+   "url": "https://media.example/700",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "315",
+   "ext": "webm",
+   "vcodec": "vp9",
+   "acodec": "none",
+   "width": 3840,
+   "height": 2160,
+   "fps": 60,
+   "dynamic_range": "SDR",
+   "tbr": 24040.546,
+   "abr": 0,
+   "protocol": "https",
+   "url": "https://media.example/315",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "337",
+   "ext": "webm",
+   "vcodec": "vp9.2",
+   "acodec": "none",
+   "width": 3840,
+   "height": 2160,
+   "fps": 60,
+   "dynamic_range": "HDR10",
+   "tbr": 28894.277,
+   "abr": 0,
+   "protocol": "https",
+   "url": "https://media.example/337",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  },
+  {
+   "format_id": "701",
+   "ext": "mp4",
+   "vcodec": "av01.0.13M.10.0.110.09.16.09.0",
+   "acodec": "none",
+   "width": 3840,
+   "height": 2160,
+   "fps": 60,
+   "dynamic_range": "HDR10",
+   "tbr": 24632.098,
+   "abr": 0,
+   "protocol": "https",
+   "url": "https://media.example/701",
+   "http_headers": {
+    "User-Agent": "UA-test",
+    "Accept-Language": "en-us,en;q=0.5"
+   }
+  }
+ ]
+}

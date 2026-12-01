@@ -61,3 +61,19 @@ class SelectFormatsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+REAL = json.loads((pathlib.Path(__file__).parent / "fixtures" / "info_real_hdr.json").read_text())
+
+
+class RealHDRVideoTest(unittest.TestCase):
+    """Trimmed real `yt-dlp -J` output of an HDR video: AV1 only exists as HDR10."""
+
+    def test_hdr_only_av1_is_used_even_when_sdr_preferred(self):
+        sel = select_formats(REAL, want_hdr=False)
+        self.assertEqual(sel.video_url, "https://media.example/701")
+        self.assertTrue(sel.hdr)
+        self.assertEqual(sel.height, 2160)
+
+    def test_skips_drc_audio(self):
+        self.assertEqual(select_formats(REAL, want_hdr=False).audio_url, "https://media.example/251")
