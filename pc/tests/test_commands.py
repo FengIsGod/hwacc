@@ -63,6 +63,15 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(json.loads(line), {"v": 1, "bitrate": 45000000, "keyint": 120})
         self.assertEqual(json.loads(config_line(bitrate=30_000_000))["bitrate"], 30000000)
 
+    def test_config_line_with_fps(self):
+        d = json.loads(config_line(fps=Fraction(60000, 1001)))
+        self.assertEqual((d["fps_num"], d["fps_den"]), (60000, 1001))
+
+    def test_http_inputs_reconnect(self):
+        for cmd in (sender_cmd(sel(), 0.0), muxer_cmd(sel(), 0.0)):
+            self.assertIn("-reconnect", cmd)
+            self.assertLess(cmd.index("-reconnect"), cmd.index("-i", cmd.index("-reconnect")))
+
     def test_ytdlp_cmd(self):
         self.assertEqual(
             ytdlp_cmd("https://youtu.be/x", ["--cookies-from-browser", "firefox"]),

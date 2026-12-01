@@ -13,7 +13,10 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+from fractions import Fraction
+
 from yt4klib import cli, runner
+from yt4klib.formats import Selection
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "HWCore" / "Tests" / "HWCoreTests" / "Fixtures" / "av1_8bit.ivf"
@@ -80,6 +83,17 @@ class YtdlpConfigTest(unittest.TestCase):
             self.assertEqual(runner.ytdlp_extra_args(conf), ["--config-locations", str(conf)])
 
 
+class ProbeParseTest(unittest.TestCase):
+    def test_parse_probe(self):
+        text = json.dumps({"frames": [{"pts_time": "12.012000"}], "streams": [{"r_frame_rate": "60000/1001"}]})
+        self.assertEqual(runner.parse_probe(text, Fraction(60), 12.5), (Fraction(60000, 1001), 12.012))
+
+    def test_parse_probe_falls_back(self):
+        text = json.dumps({"frames": [], "streams": [{"r_frame_rate": "0/0"}]})
+        self.assertEqual(runner.parse_probe(text, Fraction(60), 12.5), (Fraction(60), 12.5))
+        self.assertEqual(runner.parse_probe("not json", Fraction(30), 0.0), (Fraction(30), 0.0))
+
+
 class CliTest(unittest.TestCase):
     def test_no_av1_prints_message_without_traceback(self):
         info = {"title": "x", "formats": [{"format_id": "299", "vcodec": "avc1.64002a", "acodec": "none",
@@ -142,6 +156,40 @@ class PipelineTest(unittest.TestCase):
         time.sleep(0.3)
         alive = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout.strip()
         self.assertEqual(alive, "", "child processes left running")
+
+    def test_silent_phone_is_detected(self):
+        phone, port = start_fake_phone("--hang-after", "1000")
+        self.addCleanup(stop, phone)
+        marker = f"yt4ktest-{uuid.uuid4().hex}"
+        sender = ["sh", "-c", "cat /dev/zero", marker]
+        cat = ["sh", "-c", "cat > /dev/null", marker]
+        err = io.StringIO()
+        started = time.time()
+        with redirect_stderr(err):
+            rc = runner.run_pipeline(sender, cat, cat, "127.0.0.1", port, b'{"v":1}\n', stall_timeout=1.5)
+        self.assertEqual(rc, 2)
+        self.assertLess(time.time() - started, 6)
+        self.assertIn("phone stopped responding", err.getvalue())
+
+    def test_sender_failure_is_reported(self):
+        phone, port = start_fake_phone()
+        self.addCleanup(stop, phone)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = runner.run_pipeline(["sh", "-c", "exit 3"], ["cat"], ["sh", "-c", "cat > /dev/null"],
+                                     "127.0.0.1", port, b'{"v":1}\n')
+        self.assertEqual(rc, 3)
+        self.assertIn("video download failed", err.getvalue())
+
+    def test_probe_video_reads_exact_rate_and_keyframe(self):
+        sel = Selection(video_url=str(FIXTURE), video_headers={}, audio_url=None, audio_headers={},
+                        fps=Fraction(30), width=128, height=72, hdr=False)
+        fps, keyframe = runner.probe_video(sel, 0.0)
+        self.assertEqual(fps, Fraction(60))
+        self.assertEqual(keyframe, 0.0)
+        fps, keyframe = runner.probe_video(sel, 0.12)
+        self.assertLessEqual(keyframe, 0.12)
+        self.assertIn(round(keyframe * 60), (0, 5))
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg and fixtures (scripts/make-fixtures.sh)")

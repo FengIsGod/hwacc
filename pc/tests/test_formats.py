@@ -48,6 +48,15 @@ class SelectFormatsTest(unittest.TestCase):
         self.assertEqual(select_formats(info_without("251"), want_hdr=False).audio_url,
                          "https://media.example/audio-140")
 
+    def test_prefers_original_language_audio(self):
+        info = copy.deepcopy(INFO)
+        for f in info["formats"]:
+            if f["format_id"] == "251":
+                f["language_preference"] = -1  # auto-dubbed track
+            if f["format_id"] == "140":
+                f["language_preference"] = 10  # original
+        self.assertEqual(select_formats(info, want_hdr=False).audio_url, "https://media.example/audio-140")
+
     def test_no_audio_is_none(self):
         self.assertIsNone(select_formats(info_without("251", "140"), want_hdr=False).audio_url)
 

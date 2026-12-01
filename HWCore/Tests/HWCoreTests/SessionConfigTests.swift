@@ -43,4 +43,11 @@ final class SessionConfigTests: XCTestCase {
             XCTAssertEqual($0 as? ConfigLineError, .badJSON)
         }
     }
+
+    func testFrameRateFromPC() throws {
+        let (cfg, _) = try XCTUnwrap(split("{\"v\":1,\"fps_num\":60000,\"fps_den\":1001}\n"))
+        XCTAssertEqual(cfg.fpsNum, 60000)
+        XCTAssertEqual(cfg.fpsDen, 1001)
+        XCTAssertNil(SessionConfig().fpsNum)
+    }
 }

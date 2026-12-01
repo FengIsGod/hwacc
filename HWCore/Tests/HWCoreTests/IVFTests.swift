@@ -46,4 +46,22 @@ final class IVFTests: XCTestCase {
             guard case .frameTooLarge? = $0 as? IVFError else { return XCTFail("got \($0)") }
         }
     }
+
+    // In-band end of stream: frame header with size 0 and pts -1 (usbmuxd has no TCP half-close).
+    private static let eos = Data([0, 0, 0, 0] + [UInt8](repeating: 0xFF, count: 8))
+
+    func testEndOfStreamMarker() throws {
+        let events = try IVFReader().feed(try Fixture.data("av1_8bit.ivf") + Self.eos)
+        XCTAssertEqual(events.count, 12)
+        XCTAssertEqual(events.last, .end)
+    }
+
+    func testEndOfStreamMarkerByteByByte() throws {
+        let data = try Fixture.data("av1_8bit.ivf") + Self.eos + Data([1, 2, 3])
+        let reader = IVFReader()
+        var events: [IVFEvent] = []
+        for b in data { events += try reader.feed(Data([b])) }
+        XCTAssertEqual(events.last, .end)
+        XCTAssertEqual(events.filter { $0 == .end }.count, 1, "bytes after the marker are ignored")
+    }
 }
