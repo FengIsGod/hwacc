@@ -102,6 +102,12 @@ def _teardown(procs: list[subprocess.Popen], sock: socket.socket) -> None:
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+        for f in (p.stdin, p.stdout):
+            if f is not None:
+                try:
+                    f.close()
+                except OSError:
+                    pass
 
 
 def run_pipeline(sender: list[str], muxer: list[str], player: list[str],

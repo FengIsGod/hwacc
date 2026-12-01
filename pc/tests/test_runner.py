@@ -27,6 +27,11 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def stop(proc):
+    proc.kill()
+    proc.wait()
+
+
 def start_fake_phone(*extra):
     port = free_port()
     proc = subprocess.Popen([sys.executable, str(FAKE_PHONE), "--port", str(port), *extra])
@@ -101,7 +106,7 @@ class CliTest(unittest.TestCase):
 class PipelineTest(unittest.TestCase):
     def test_pipeline_roundtrip_with_fake_phone(self):
         phone, port = start_fake_phone()
-        self.addCleanup(phone.kill)
+        self.addCleanup(stop, phone)
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d) / "out.mkv"
             sender = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(FIXTURE),
@@ -120,7 +125,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_fake_phone_early_close_tears_down(self):
         phone, port = start_fake_phone("--close-after", "100")
-        self.addCleanup(phone.kill)
+        self.addCleanup(stop, phone)
         marker = f"yt4ktest-{uuid.uuid4().hex}"
         sender = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi",
                   "-i", "testsrc2=size=128x72:rate=60", "-c:v", "libsvtav1", "-preset", "12",
@@ -143,7 +148,7 @@ class PipelineTest(unittest.TestCase):
 class SelftestTest(unittest.TestCase):
     def test_selftest_counts_frames_through_fake_phone(self):
         phone, port = start_fake_phone()
-        self.addCleanup(phone.kill)
+        self.addCleanup(stop, phone)
         out = io.StringIO()
         with redirect_stdout(out):
             rc = runner.selftest("127.0.0.1", port, clip=FIXTURE, expected_frames=10, min_fps=0)
