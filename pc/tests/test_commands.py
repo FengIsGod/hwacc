@@ -110,7 +110,9 @@ class MuxStreamingTest(unittest.TestCase):
                             "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none:bframes=0",
                             "-f", "hevc", video], check=True)
             subprocess.run([*gen, "-i", "sine=duration=30", "-c:a", "flac", audio], check=True)
-            payload = open(video, "rb").read()
+            # ffmpeg probes ~5 MB before it starts (≈1 s of real 4K); Annex B streams concatenate.
+            clip = open(video, "rb").read()
+            payload = clip * (6_000_000 // len(clip) + 1)
 
             s = sel(fps=Fraction(60), audio=audio)
             stamper = subprocess.Popen(stamper_cmd(s.fps), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
