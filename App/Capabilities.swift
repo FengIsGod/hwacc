@@ -24,10 +24,12 @@ enum Capabilities {
         defer { VTCompressionSessionInvalidate(session) }
         var hw = true // iPhones only ship hardware HEVC encoders; query when the API exists
         if #available(iOS 17.4, *) {
-            var value: CFBoolean?
-            VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
-                                  allocator: nil, valueOut: &value)
-            if let value { hw = CFBooleanGetValue(value) }
+            var value: Unmanaged<CFBoolean>?
+            let status = withUnsafeMutablePointer(to: &value) {
+                VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                                      allocator: nil, valueOut: UnsafeMutableRawPointer($0))
+            }
+            if status == noErr, let value { hw = CFBooleanGetValue(value.takeRetainedValue()) }
         }
         let main10 = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
                                           value: kVTProfileLevel_HEVC_Main10_AutoLevel) == noErr
