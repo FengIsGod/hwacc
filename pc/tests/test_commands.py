@@ -77,6 +77,9 @@ class CommandsTest(unittest.TestCase):
         cmd = mpv_cmd("My title")
         self.assertEqual(cmd[0], "mpv")
         self.assertIn("--hwdec=vaapi", cmd)
+        # RX 550 + Vulkan cannot import VAAPI frames (no DMA-BUF import): mpv falls back to software.
+        self.assertIn("--gpu-api=opengl", cmd)
+        self.assertIn("--vo=gpu", cmd)
         self.assertIn("--force-media-title=My title", cmd)
         self.assertEqual(cmd[-1], "-")
 
