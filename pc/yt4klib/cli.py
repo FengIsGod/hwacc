@@ -1,5 +1,6 @@
 """yt4k — play YouTube AV1 4K60 in mpv via the HWAcc iPhone transcoder."""
 import argparse
+import dataclasses
 import sys
 
 from . import runner
@@ -64,10 +65,15 @@ def main(argv: list[str] | None = None) -> int:
         except NoAV1Error as e:
             print(f"yt4k: {e}", file=sys.stderr)
             return 1
-        print(f"yt4k: {sel.title} — AV1 {sel.width}x{sel.height} @ {float(sel.fps):.2f} fps "
+        fps, keyframe = runner.probe_video(sel, start)
+        sel = dataclasses.replace(sel, fps=fps)
+        print(f"yt4k: {sel.title} — AV1 {sel.width}x{sel.height} @ {float(sel.fps):.3f} fps "
               f"{'HDR' if sel.hdr else 'SDR'}, audio {'yes' if sel.audio_url else 'none'}")
-        return runner.run_pipeline(sender_cmd(sel, start), muxer_cmd(sel, start), mpv_cmd(sel.title),
-                                   args.host, args.port, config_line(bitrate=args.bitrate * 1_000_000))
+        if start > 0 and abs(keyframe - start) > 0.01:
+            print(f"yt4k: starting at the keyframe at {keyframe:.2f} s")
+        config = config_line(bitrate=args.bitrate * 1_000_000, fps=sel.fps)
+        return runner.run_pipeline(sender_cmd(sel, keyframe), muxer_cmd(sel, keyframe), mpv_cmd(sel.title),
+                                   args.host, args.port, config)
     finally:
         if iproxy is not None:
             iproxy.terminate()

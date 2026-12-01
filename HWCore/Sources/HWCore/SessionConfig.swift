@@ -5,6 +5,9 @@ public struct SessionConfig: Equatable, Decodable, Sendable {
     public var v = 1
     public var bitrate = 45_000_000
     public var keyint = 120
+    /// Exact source frame rate as a fraction, when the PC knows it (IVF time bases are not frame rates).
+    public var fpsNum: Int?
+    public var fpsDen: Int?
 
     public init() {}
 
@@ -13,9 +16,15 @@ public struct SessionConfig: Equatable, Decodable, Sendable {
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? v
         bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate) ?? bitrate
         keyint = try c.decodeIfPresent(Int.self, forKey: .keyint) ?? keyint
+        fpsNum = try c.decodeIfPresent(Int.self, forKey: .fpsNum)
+        fpsDen = try c.decodeIfPresent(Int.self, forKey: .fpsDen)
     }
 
-    private enum CodingKeys: String, CodingKey { case v, bitrate, keyint }
+    private enum CodingKeys: String, CodingKey {
+        case v, bitrate, keyint
+        case fpsNum = "fps_num"
+        case fpsDen = "fps_den"
+    }
 }
 
 public enum ConfigLineError: Error, Equatable {

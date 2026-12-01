@@ -9,7 +9,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .commands import config_line, ytdlp_cmd
+from fractions import Fraction
+
+from .commands import config_line, probe_cmd, ytdlp_cmd
+from .formats import Selection
 from .hevccount import HevcFrameCounter
 
 APT_HINT = "sudo apt install libusbmuxd-tools libimobiledevice-utils"
@@ -17,6 +20,9 @@ YTDLP_CONF = Path.home() / ".config" / "yt4k" / "yt-dlp.conf"
 CACHE_DIR = Path.home() / ".cache" / "yt4k"
 SELFTEST_URL = "https://github.com/FengIsGod/hwacc/releases/latest/download/selftest-2160p60.ivf"
 CHUNK = 1 << 18
+# In-band IVF end-of-stream marker (frame size 0, pts -1). usbmuxd/iproxy cannot carry a TCP
+# half-close (it becomes a reset), so the PC never shuts down its sending side.
+IVF_EOS = b"\x00\x00\x00\x00" + b"\xff" * 8
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -87,11 +93,42 @@ def fetch_info(url: str, extra: list[str]) -> dict:
     return json.loads(r.stdout)
 
 
-def _teardown(procs: list[subprocess.Popen], sock: socket.socket) -> None:
+def parse_probe(text: str, fallback_fps: Fraction, start: float) -> tuple[Fraction, float]:
     try:
-        sock.close()
-    except OSError:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return fallback_fps, start
+    fps = fallback_fps
+    try:
+        rate = Fraction((data.get("streams") or [{}])[0].get("r_frame_rate", "0/0"))
+        if rate > 0:
+            fps = rate
+    except (ValueError, ZeroDivisionError):
         pass
+    frames = data.get("frames") or []
+    try:
+        keyframe = float(frames[0]["pts_time"]) if frames else start
+    except (KeyError, ValueError):
+        keyframe = start
+    return fps, keyframe
+
+
+def probe_video(sel: Selection, start: float, run=subprocess.run) -> tuple[Fraction, float]:
+    """Exact frame rate (yt-dlp rounds 59.94 to 60) and the keyframe time a copy-seek lands on,
+    so audio can start at the same instant as video."""
+    try:
+        r = run(probe_cmd(sel, start), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return sel.fps, start
+    return parse_probe(r.stdout, sel.fps, start)
+
+
+def _teardown(procs: list[subprocess.Popen], sock: socket.socket) -> None:
+    for fn in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
+        try:
+            fn()
+        except OSError:
+            pass
     for p in procs:
         if p.poll() is None:
             p.terminate()
@@ -111,9 +148,10 @@ def _teardown(procs: list[subprocess.Popen], sock: socket.socket) -> None:
 
 
 def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
-                 host: str, port: int, config: bytes) -> int:
-    """sender (IVF) → phone → muxer (HEVC + audio → mkv) → player. Returns the player's exit code,
-    2 if the phone closed the connection early, 130 on Ctrl-C."""
+                 host: str, port: int, config: bytes, stall_timeout: float = 10.0) -> int:
+    """sender (IVF) → phone → muxer (HEVC + audio → mkv) → player.
+    Returns the player's exit code; 2 if the phone closed or stopped responding; 3 if the video
+    download failed; 130 on Ctrl-C."""
     sock = socket.create_connection((host, port), timeout=5)
     sock.settimeout(None)
     procs: list[subprocess.Popen] = []
@@ -127,21 +165,34 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
         muxer_p.stdout.close()  # the player owns it now
         sock.sendall(config)
 
-        state = {"early": False, "uploaded": False}
+        state = {"early": False, "uploaded": False, "sender_failed": False,
+                 "send_since": None, "recv_since": None}
 
         def upload() -> None:
+            sent = 0
             try:
                 while chunk := sender_p.stdout.read1(CHUNK):
+                    state["send_since"] = time.monotonic()
                     sock.sendall(chunk)
+                    state["send_since"] = None
+                    sent += len(chunk)
+                if sender_p.wait() != 0 and sent < 32:
+                    state["sender_failed"] = True  # nothing (not even an IVF header) to flush
+                    return
+                sock.sendall(IVF_EOS)
                 state["uploaded"] = True
-                sock.shutdown(socket.SHUT_WR)
             except OSError:
                 state["early"] = True
 
         def download() -> None:
             try:
-                while data := sock.recv(CHUNK):
-                    muxer_p.stdin.write(data)
+                while True:
+                    state["recv_since"] = time.monotonic()
+                    data = sock.recv(CHUNK)
+                    state["recv_since"] = None
+                    if not data:
+                        break
+                    muxer_p.stdin.write(data)  # blocks while mpv is paused: that is not a stall
                 if not state["uploaded"]:
                     state["early"] = True
             except BrokenPipeError:
@@ -158,12 +209,25 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
             threading.Thread(target=fn, daemon=True).start()
 
         while True:
+            if state["sender_failed"]:
+                print(f"yt4k: video download failed (ffmpeg exit {sender_p.returncode})", file=sys.stderr)
+                return 3
             if state["early"]:
                 print("yt4k: phone closed the connection (is the HWAcc app still open in the foreground?)",
                       file=sys.stderr)
                 return 2
+            now = time.monotonic()
+            s, r = state["send_since"], state["recv_since"]
+            if s is not None and r is not None and now - s > stall_timeout and now - r > stall_timeout:
+                print("yt4k: phone stopped responding (HWAcc app in the background or frozen?)", file=sys.stderr)
+                return 2
             rc = player_p.poll()
             if rc is not None:
+                sender_rc = sender_p.poll()
+                if sender_rc not in (None, 0):
+                    print(f"yt4k: video download failed (ffmpeg exit {sender_rc}); playback ended early",
+                          file=sys.stderr)
+                    return 3
                 return rc
             time.sleep(0.1)
     except KeyboardInterrupt:
@@ -196,7 +260,7 @@ def selftest(host: str, port: int, clip: Path | None = None, expected_frames: in
             with open(clip, "rb") as f:
                 while chunk := f.read(CHUNK):
                     sock.sendall(chunk)
-            sock.shutdown(socket.SHUT_WR)
+            sock.sendall(IVF_EOS)
         except OSError:
             pass
 

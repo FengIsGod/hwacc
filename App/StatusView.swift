@@ -12,6 +12,7 @@ struct StatusView: View {
                     row("State", stats.state)
                     row("Source", stats.source)
                     row("Errors", "\(stats.errors)")
+                    row("Dropped frames", "\(stats.dropped)")
                 }
                 Section("Performance") {
                     row("Input", String(format: "%.1f fps", stats.inFPS))

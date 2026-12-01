@@ -12,7 +12,7 @@ enum TranscoderError: Error, CustomStringConvertible {
     case blockBuffer(OSStatus)
     case sampleBuffer(OSStatus)
     case decode(OSStatus)
-    case stalled
+    case aborted
 
     var description: String {
         switch self {
@@ -22,7 +22,7 @@ enum TranscoderError: Error, CustomStringConvertible {
         case .blockBuffer(let s): return "block buffer failed (\(s))"
         case .sampleBuffer(let s): return "sample buffer failed (\(s))"
         case .decode(let s): return "decode submit failed (\(s))"
-        case .stalled: return "no output for 5 s (decoder/encoder or PC stalled)"
+        case .aborted: return "session aborted"
         }
     }
 }
@@ -40,7 +40,8 @@ final class Transcoder {
     private let formatDescription: CMVideoFormatDescription
     private let decoder: VTDecompressionSession
     private let timescale: CMTimeScale
-    private let frameTicks: Int64
+    private let ptsTicks: Int64
+    private let frameDuration: CMTime
     private let fps: Double
 
     private let inFlight = DispatchSemaphore(value: maxInFlight)
@@ -48,6 +49,8 @@ final class Transcoder {
     private var encoder: VTCompressionSession?
     private var submitTimes: [Int64: CFTimeInterval] = [:]
     private var aborted = false
+    private var invalidated = false
+    private var lastGood: CVPixelBuffer?
 
     init(header: IVFHeader, sequence: AV1SequenceHeader, config: SessionConfig, stats: Stats,
          output: @escaping Output) throws {
@@ -55,10 +58,17 @@ final class Transcoder {
         self.stats = stats
         self.output = output
 
-        // IVF timebase is num/den seconds per tick.
+        // IVF pts are in the stream time base (num/den seconds per tick). That is NOT the frame
+        // rate for stream-copied mp4 input (e.g. 1/15360), so the frame rate comes from the PC.
         timescale = CMTimeScale(header.timebaseDen)
-        frameTicks = Int64(max(header.timebaseNum, 1))
-        fps = Double(header.timebaseDen) / Double(max(header.timebaseNum, 1))
+        ptsTicks = Int64(max(header.timebaseNum, 1))
+        if let num = config.fpsNum, let den = config.fpsDen, num > 0, den > 0 {
+            fps = Double(num) / Double(den)
+            frameDuration = CMTime(value: CMTimeValue(den), timescale: CMTimeScale(num))
+        } else {
+            fps = 0 // unknown: no ExpectedFrameRate hint
+            frameDuration = .invalid
+        }
 
         var extensions: [CFString: Any] = [
             kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: ["av1C": AV1.av1C(for: sequence) as CFData],
@@ -108,14 +118,25 @@ final class Transcoder {
     }
 
     deinit {
-        VTDecompressionSessionInvalidate(decoder)
-        if let encoder { VTCompressionSessionInvalidate(encoder) }
+        if !invalidated {
+            VTDecompressionSessionInvalidate(decoder)
+            if let encoder { VTCompressionSessionInvalidate(encoder) }
+        }
+    }
+
+    private var isAborted: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return aborted
     }
 
     /// Submits one temporal unit. Blocks while `maxInFlight` frames are still in the pipeline
     /// (this is what applies backpressure to the PC).
     func submit(_ frame: IVFFrame) throws {
-        guard inFlight.wait(timeout: .now() + 5) == .success else { throw TranscoderError.stalled }
+        // No timeout: a paused mpv legitimately stops the pipeline for as long as it likes.
+        while inFlight.wait(timeout: .now() + 1) == .timedOut {
+            if isAborted { throw TranscoderError.aborted }
+        }
+        if isAborted { inFlight.signal(); throw TranscoderError.aborted }
         stats.counters.frameIn()
 
         let size = frame.data.count
@@ -132,8 +153,8 @@ final class Transcoder {
         guard status == noErr else { inFlight.signal(); throw TranscoderError.blockBuffer(status) }
 
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: frameTicks, timescale: timescale),
-            presentationTimeStamp: CMTime(value: frame.pts * frameTicks, timescale: timescale),
+            duration: frameDuration,
+            presentationTimeStamp: CMTime(value: frame.pts * ptsTicks, timescale: timescale),
             decodeTimeStamp: .invalid
         )
         var sampleSize = size
@@ -166,34 +187,72 @@ final class Transcoder {
         if let enc { VTCompressionSessionCompleteFrames(enc, untilPresentationTimeStamp: .invalid) }
     }
 
+    /// Thread-safe. Makes submit() throw and output() stop; in-flight VT work drains in shutdown().
     func abort() {
         lock.lock(); aborted = true; lock.unlock()
-        // Wake a blocked submit() so the session thread can exit.
+    }
+
+    /// Waits for all VideoToolbox callbacks, then invalidates both sessions. Call on the session's
+    /// work queue before releasing the transcoder, so deinit never runs inside a VT callback.
+    func shutdown() {
+        lock.lock()
+        if invalidated { lock.unlock(); return }
+        let enc = encoder
+        lock.unlock()
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        if let enc {
+            VTCompressionSessionCompleteFrames(enc, untilPresentationTimeStamp: .invalid)
+            VTCompressionSessionInvalidate(enc)
+        }
+        VTDecompressionSessionInvalidate(decoder)
+        lock.lock(); invalidated = true; lastGood = nil; lock.unlock()
+        // Sends cancelled with the connection may never complete; leave the semaphore at or above
+        // its initial value (libdispatch traps when a semaphore is freed below it).
         for _ in 0 ..< Self.maxInFlight { inFlight.signal() }
     }
 
     // MARK: - Decode → encode
 
     private func decoded(status: OSStatus, imageBuffer: CVImageBuffer?, pts: CMTime, duration: CMTime) {
-        guard status == noErr, let imageBuffer else {
-            stats.error("AV1 decode failed (\(status)) at pts \(pts.value)")
+        var buffer = imageBuffer
+        if status == noErr, let imageBuffer {
+            lock.lock(); lastGood = imageBuffer; lock.unlock()
+        } else {
+            // The PC re-times by frame count: a missing frame would shift A/V sync for good.
+            // Repeat the previous picture instead.
+            lock.lock(); buffer = lastGood; lock.unlock()
+            stats.error("AV1 decode failed (\(status)) at pts \(pts.value)\(buffer != nil ? ", repeated previous frame" : "")")
+        }
+        guard let buffer else {
+            stats.frameDropped()
             drop(pts)
             return
         }
+        encode(buffer, pts: pts, duration: duration, retried: false)
+    }
+
+    private func encode(_ buffer: CVPixelBuffer, pts: CMTime, duration: CMTime, retried: Bool) {
         do {
-            let enc = try encoderFor(imageBuffer)
+            let enc = try encoderFor(buffer)
             let s = VTCompressionSessionEncodeFrame(
-                enc, imageBuffer: imageBuffer, presentationTimeStamp: pts, duration: duration,
+                enc, imageBuffer: buffer, presentationTimeStamp: pts, duration: duration,
                 frameProperties: nil, infoFlagsOut: nil
             ) { [weak self] status, flags, sample in
-                self?.encoded(status: status, flags: flags, sample: sample, pts: pts)
+                guard let self else { return }
+                if status == noErr, flags.contains(.frameDropped), !retried, !self.isAborted {
+                    self.encode(buffer, pts: pts, duration: duration, retried: true) // keep frame count exact
+                    return
+                }
+                self.encoded(status: status, flags: flags, sample: sample, pts: pts)
             }
             if s != noErr {
                 stats.error("HEVC encode submit failed (\(s))")
+                stats.frameDropped()
                 drop(pts)
             }
         } catch {
             stats.error("\(error)")
+            stats.frameDropped()
             drop(pts)
         }
     }
@@ -226,7 +285,7 @@ final class Transcoder {
             tenBit ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel)
         set(kVTCompressionPropertyKey_AverageBitRate, config.bitrate as CFNumber)
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, config.keyint as CFNumber)
-        set(kVTCompressionPropertyKey_ExpectedFrameRate, fps as CFNumber)
+        if fps > 0 { set(kVTCompressionPropertyKey_ExpectedFrameRate, fps as CFNumber) }
         // Carry the source color description (incl. HDR PQ/HLG) into the HEVC VUI.
         for (attachment, property) in [
             (kCVImageBufferColorPrimariesKey, kVTCompressionPropertyKey_ColorPrimaries),
@@ -244,6 +303,7 @@ final class Transcoder {
     private func encoded(status: OSStatus, flags: VTEncodeInfoFlags, sample: CMSampleBuffer?, pts: CMTime) {
         guard status == noErr, let sample, !flags.contains(.frameDropped) else {
             if status != noErr { stats.error("HEVC encode failed (\(status))") }
+            stats.frameDropped()
             drop(pts)
             return
         }

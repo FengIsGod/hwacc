@@ -22,6 +22,9 @@ public struct IVFFrame: Equatable, Sendable {
 public enum IVFEvent: Equatable, Sendable {
     case header(IVFHeader)
     case frame(IVFFrame)
+    /// In-band end of stream: a frame header with size 0 and pts -1. The PC sends it instead of a
+    /// TCP half-close, which usbmuxd/iproxy cannot carry.
+    case end
 }
 
 public enum IVFError: Error, Equatable {
@@ -39,12 +42,14 @@ public final class IVFReader {
     private var buffer: [UInt8] = []
     private var offset = 0
     private var headerRead = false
+    private var ended = false
 
     public init(maxFrameSize: Int = 16 << 20) {
         self.maxFrameSize = maxFrameSize
     }
 
     public func feed(_ bytes: Data) throws -> [IVFEvent] {
+        if ended { return [] }
         buffer.append(contentsOf: bytes)
         var events: [IVFEvent] = []
         while true {
@@ -57,6 +62,13 @@ public final class IVFReader {
             }
             guard available >= Self.frameHeaderSize else { break }
             let size = Int(u32(at: offset))
+            if size == 0, u64(at: offset + 4) == UInt64.max {
+                events.append(.end)
+                ended = true
+                buffer.removeAll()
+                offset = 0
+                return events
+            }
             if size > maxFrameSize { throw IVFError.frameTooLarge(size) }
             guard available >= Self.frameHeaderSize + size else { break }
             let pts = Int64(bitPattern: u64(at: offset + 4))

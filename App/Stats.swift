@@ -44,6 +44,7 @@ final class Stats: ObservableObject {
     @Published var outMbps = 0.0
     @Published var thermal = ProcessInfo.processInfo.thermalState
     @Published var errors = 0
+    @Published var dropped = 0
     @Published var log: [String] = []
 
     nonisolated let counters = Counters()
@@ -83,6 +84,10 @@ final class Stats: ObservableObject {
 
     nonisolated func setSource(_ s: String) {
         Task { @MainActor in self.source = s; self.append("source: \(s)") }
+    }
+
+    nonisolated func frameDropped() {
+        Task { @MainActor in self.dropped += 1 }
     }
 
     nonisolated func error(_ s: String) {
