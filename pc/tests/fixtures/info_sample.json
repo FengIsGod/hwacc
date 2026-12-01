@@ -1,0 +1,26 @@
+{
+  "id": "SAMPLE00001",
+  "title": "Sample 4K60 video",
+  "duration": 300,
+  "formats": [
+    {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 130.2, "tbr": 130.2,
+     "protocol": "https", "url": "https://media.example/audio-251", "http_headers": {"User-Agent": "UA-test"}},
+    {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129.5, "tbr": 129.5,
+     "protocol": "https", "url": "https://media.example/audio-140", "http_headers": {"User-Agent": "UA-test"}},
+    {"format_id": "299", "ext": "mp4", "vcodec": "avc1.64002a", "acodec": "none", "width": 1920, "height": 1080,
+     "fps": 60, "dynamic_range": "SDR", "tbr": 4500, "protocol": "https", "url": "https://media.example/v-299",
+     "http_headers": {"User-Agent": "UA-test"}},
+    {"format_id": "315", "ext": "webm", "vcodec": "vp09.00.51.08", "acodec": "none", "width": 3840, "height": 2160,
+     "fps": 60, "dynamic_range": "SDR", "tbr": 26000, "protocol": "https", "url": "https://media.example/v-315",
+     "http_headers": {"User-Agent": "UA-test"}},
+    {"format_id": "400", "ext": "mp4", "vcodec": "av01.0.12M.08", "acodec": "none", "width": 2560, "height": 1440,
+     "fps": 60, "dynamic_range": "SDR", "tbr": 10000, "protocol": "https", "url": "https://media.example/v-400",
+     "http_headers": {"User-Agent": "UA-test"}},
+    {"format_id": "401", "ext": "mp4", "vcodec": "av01.0.12M.08", "acodec": "none", "width": 3840, "height": 2160,
+     "fps": 60, "dynamic_range": "SDR", "tbr": 18000, "protocol": "https", "url": "https://media.example/v-401",
+     "http_headers": {"User-Agent": "UA-test", "Accept": "*/*"}},
+    {"format_id": "701", "ext": "mp4", "vcodec": "av01.0.13M.10.0.110.09.16.09.0", "acodec": "none", "width": 3840,
+     "height": 2160, "fps": 60, "dynamic_range": "HDR10", "tbr": 25000, "protocol": "https",
+     "url": "https://media.example/v-701", "http_headers": {"User-Agent": "UA-test"}}
+  ]
+}
