@@ -54,7 +54,9 @@ def select_formats(info: dict, want_hdr: bool, max_height: int = 2160) -> Select
 
     audios = [f for f in formats if (f.get("vcodec") or "none") == "none"
               and (f.get("acodec") or "none") != "none" and f.get("url")]
-    audio = max(audios, key=lambda f: ((f.get("acodec") or "") == "opus", f.get("abr") or 0), default=None)
+    # "-drc" variants are YouTube's dynamic-range-compressed audio; prefer the original.
+    audio = max(audios, key=lambda f: (not str(f.get("format_id", "")).endswith("-drc"),
+                                       (f.get("acodec") or "") == "opus", f.get("abr") or 0), default=None)
 
     return Selection(
         video_url=video["url"],
