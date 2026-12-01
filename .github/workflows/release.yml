@@ -1,0 +1,50 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project HWAcc.xcodeproj -scheme HWAcc -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/HWAcc.app Payload/
+          zip -qry HWAcc.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: HWAcc.ipa }
+
+  selftest-clip:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Encode 10 s 3840x2160@60 AV1 test clip
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=3840x2160:rate=60 -t 10 \
+            -c:v libsvtav1 -preset 10 -g 120 -pix_fmt yuv420p -f ivf selftest-2160p60.ivf
+          ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames -of compact selftest-2160p60.ivf
+          ls -la selftest-2160p60.ivf
+      - uses: actions/upload-artifact@v4
+        with: { name: clip, path: selftest-2160p60.ivf }
+
+  release:
+    needs: [ipa, selftest-clip]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" HWAcc.ipa selftest-2160p60.ivf \
+            --repo "$GITHUB_REPOSITORY" --title "HWAcc $GITHUB_REF_NAME" --generate-notes
