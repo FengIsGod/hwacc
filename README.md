@@ -5,7 +5,7 @@ Watch **4K60 YouTube** in mpv on a PC whose GPU can only decode H.264/HEVC
 16 / 17 series, iPhone Air) as a real-time hardware **AV1 → HEVC** transcoder over USB.
 
 ```
-PC: yt-dlp → ffmpeg (copy AV1) ──USB──▶ iPhone: VideoToolbox AV1 decode → HEVC encode (zero-copy)
+PC: yt-dlp → ffmpeg (copy AV1) ──usbmuxd──▶ iPhone: VideoToolbox AV1 decode → HEVC encode (zero-copy)
 PC: ffmpeg (HEVC + audio → mkv) ◀──USB── ┘   →  mpv --hwdec=vaapi
 ```
 
@@ -17,7 +17,7 @@ PC: ffmpeg (HEVC + audio → mkv) ◀──USB── ┘   →  mpv --hwdec=vaap
 
 1. **PC packages** (Debian/Ubuntu):
    ```sh
-   sudo apt install libusbmuxd-tools libimobiledevice-utils ffmpeg mpv
+   sudo apt install usbmuxd ffmpeg mpv
    ```
    plus a recent [yt-dlp](https://github.com/yt-dlp/yt-dlp) (and [deno](https://deno.com) for YouTube).
 2. **iPhone app:** download `HWAcc.ipa` from the
@@ -36,7 +36,8 @@ PC: ffmpeg (HEVC + audio → mkv) ◀──USB── ┘   →  mpv --hwdec=vaap
 2. Open **HWAcc** — the *Device* section must say `AV1 HW decode: yes`. Keep the app open with
    the screen on (iOS pauses background apps).
 3. `yt4k --check` → should print `✓ all good`.
-4. `yt4k --selftest` → sends a 10 s 4K60 AV1 clip through the phone; it must report
+4. `yt4k --log` prints the app's status and log (useful when something fails).
+5. `yt4k --selftest` → sends a 10 s 4K60 AV1 clip through the phone; it must report
    `600/600 frames` and **≥ 60 fps**.
 
 ## Usage

@@ -11,11 +11,12 @@ from pathlib import Path
 
 from fractions import Fraction
 
+from . import usbmux
 from .commands import config_line, probe_cmd, ytdlp_cmd
 from .formats import Selection
 from .hevccount import HevcFrameCounter
 
-APT_HINT = "sudo apt install libusbmuxd-tools libimobiledevice-utils"
+USB = "usb"  # host value meaning: the iPhone over usbmuxd
 YTDLP_CONF = Path.home() / ".config" / "yt4k" / "yt-dlp.conf"
 CACHE_DIR = Path.home() / ".cache" / "yt4k"
 SELFTEST_URL = "https://github.com/FengIsGod/hwacc/releases/latest/download/selftest-2160p60.ivf"
@@ -25,18 +26,19 @@ CHUNK = 1 << 18
 IVF_EOS = b"\x00\x00\x00\x00" + b"\xff" * 8
 
 
-def _port_open(host: str, port: int) -> bool:
-    try:
-        socket.create_connection((host, port), timeout=1).close()
-        return True
-    except OSError:
-        return False
+def open_conn(host: str, port: int, timeout: float = 5) -> socket.socket:
+    """`host="usb"`: a direct usbmuxd tunnel to the iPhone; anything else: plain TCP (tests, fake phone)."""
+    if host == USB:
+        s = usbmux.connect(port)
+        s.settimeout(timeout)
+        return s
+    return socket.create_connection((host, port), timeout=timeout)
 
 
 def probe_app(host: str, port: int, wait: float = 0.7) -> bool:
     """True if the HWAcc app accepts and holds a connection (iproxy alone closes it at once)."""
     try:
-        s = socket.create_connection((host, port), timeout=2)
+        s = open_conn(host, port, timeout=2)
     except OSError:
         return False
     with s:
@@ -49,32 +51,22 @@ def probe_app(host: str, port: int, wait: float = 0.7) -> bool:
             return False
 
 
-def ensure_iproxy(port: int = 5555, host: str = "127.0.0.1") -> subprocess.Popen | None:
-    """Start `iproxy PORT:PORT` unless something already listens on the local port."""
-    if _port_open(host, port) or shutil.which("iproxy") is None:
-        return None
-    proc = subprocess.Popen(["iproxy", f"{port}:{port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + 3
-    while time.time() < deadline and not _port_open(host, port):
-        time.sleep(0.1)
-    return proc
-
-
-def check(which=shutil.which, run=subprocess.run, probe=probe_app,
-          host: str = "127.0.0.1", port: int = 5555) -> list[str]:
+def check(which=shutil.which, devices=usbmux.list_devices, probe=probe_app,
+          host: str = USB, port: int = 5555) -> list[str]:
     problems = []
-    for tool, hint in [("ffmpeg", "sudo apt install ffmpeg"), ("mpv", "sudo apt install mpv"),
-                       ("yt-dlp", "install yt-dlp")]:
+    for tool, hint in [("ffmpeg", "sudo apt install ffmpeg"), ("ffprobe", "sudo apt install ffmpeg"),
+                       ("mpv", "sudo apt install mpv"), ("yt-dlp", "install yt-dlp")]:
         if not which(tool):
             problems.append(f"{tool} not found: {hint}")
-    usb = [t for t in ("iproxy", "idevice_id") if not which(t)]
-    if usb:
-        problems.append(f"{', '.join(usb)} not found: {APT_HINT}")
-        return problems
-    devices = run(["idevice_id", "-l"], capture_output=True, text=True).stdout.strip()
-    if not devices:
-        problems.append("No iPhone found: connect the iPhone with USB, unlock it, and tap Trust if asked.")
-        return problems
+    if host == USB:
+        try:
+            found = devices()
+        except OSError:
+            problems.append("usbmuxd not running: sudo apt install usbmuxd (it starts when the iPhone is plugged in)")
+            return problems
+        if not found:
+            problems.append("No iPhone found: connect the iPhone with USB, unlock it, and tap Trust if asked.")
+            return problems
     if not probe(host, port):
         problems.append("HWAcc app not reachable: open the HWAcc app on the iPhone and keep it in the "
                         "foreground with the screen on.")
@@ -87,7 +79,7 @@ LOG_PORT = 5556
 def fetch_log(host: str, port: int = LOG_PORT, timeout: float = 5) -> str:
     """Read the HWAcc app's status + log text (the app closes the connection when done)."""
     chunks = []
-    with socket.create_connection((host, port), timeout=timeout) as s:
+    with open_conn(host, port, timeout=timeout) as s:
         while data := s.recv(65536):
             chunks.append(data)
     return b"".join(chunks).decode("utf-8", "replace")
@@ -164,7 +156,7 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
     """sender (IVF) → phone → muxer (HEVC + audio → mkv) → player.
     Returns the player's exit code; 2 if the phone closed or stopped responding; 3 if the video
     download failed; 130 on Ctrl-C."""
-    sock = socket.create_connection((host, port), timeout=5)
+    sock = open_conn(host, port, timeout=5)
     sock.settimeout(None)
     procs: list[subprocess.Popen] = []
     try:
@@ -260,7 +252,7 @@ def selftest(host: str, port: int, clip: Path | None = None, expected_frames: in
             urllib.request.urlretrieve(SELFTEST_URL, tmp)
             tmp.rename(clip)
 
-    sock = socket.create_connection((host, port), timeout=5)
+    sock = open_conn(host, port, timeout=5)
     sock.settimeout(None)
     counter = HevcFrameCounter()
     received = 0

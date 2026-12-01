@@ -20,7 +20,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--check", action="store_true", help="check tools, USB and the app")
     ap.add_argument("--selftest", action="store_true", help="measure the iPhone with a 4K60 test clip")
     ap.add_argument("--log", action="store_true", help="print the HWAcc app's status and log")
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default=runner.USB, help='"usb" (default) or a TCP host for testing')
     ap.add_argument("--port", type=int, default=5555)
     return ap
 
@@ -29,16 +29,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = _parser()
     args = ap.parse_args(argv)
     if args.log:
-        proxy = runner.ensure_iproxy(runner.LOG_PORT, args.host) if args.host in ("127.0.0.1", "localhost") else None
         try:
             print(runner.fetch_log(args.host, runner.LOG_PORT), end="")
             return 0
         except OSError as e:
             print(f"yt4k: cannot read the app log ({e}): is HWAcc open and the iPhone connected?", file=sys.stderr)
             return 1
-        finally:
-            if proxy is not None:
-                proxy.terminate()
     if not (args.check or args.selftest or args.url):
         ap.print_usage(sys.stderr)
         return 2
@@ -48,10 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"yt4k: {e}", file=sys.stderr)
         return 2
 
-    iproxy = None
     try:
-        if args.host in ("127.0.0.1", "localhost"):
-            iproxy = runner.ensure_iproxy(args.port, args.host)
         problems = runner.check(host=args.host, port=args.port)
         if args.check:
             for p in problems:
@@ -86,6 +79,5 @@ def main(argv: list[str] | None = None) -> int:
         config = config_line(bitrate=args.bitrate * 1_000_000, fps=sel.fps)
         return runner.run_pipeline(sender_cmd(sel, keyframe), muxer_cmd(sel, keyframe), mpv_cmd(sel.title),
                                    args.host, args.port, config)
-    finally:
-        if iproxy is not None:
-            iproxy.terminate()
+    except KeyboardInterrupt:
+        return 130
