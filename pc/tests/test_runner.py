@@ -16,6 +16,7 @@ from unittest import mock
 from fractions import Fraction
 
 from yt4klib import cli, runner
+from yt4klib.commands import stamper_cmd
 from yt4klib.formats import Selection
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -147,10 +148,11 @@ class PipelineTest(unittest.TestCase):
             out = pathlib.Path(d) / "out.mkv"
             sender = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(FIXTURE),
                       "-c:v", "copy", "-f", "ivf", "pipe:1"]
-            muxer = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "hevc", "-framerate", "60",
+            stamper = stamper_cmd(Fraction(60))
+            muxer = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "nut",
                      "-i", "pipe:0", "-c", "copy", "-f", "matroska", "pipe:1"]
             player = ["sh", "-c", f"cat > '{out}'"]
-            rc = runner.run_pipeline(sender, muxer, player, "127.0.0.1", port, b'{"v":1}\n')
+            rc = runner.run_pipeline(sender, stamper, muxer, player, "127.0.0.1", port, b'{"v":1}\n')
             self.assertEqual(rc, 0)
             probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
                                     "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json", str(out)],
@@ -171,7 +173,7 @@ class PipelineTest(unittest.TestCase):
         err = io.StringIO()
         started = time.time()
         with redirect_stderr(err):
-            rc = runner.run_pipeline(sender, muxer, player, "127.0.0.1", port, b'{"v":1}\n')
+            rc = runner.run_pipeline(sender, muxer, muxer, player, "127.0.0.1", port, b'{"v":1}\n')
         self.assertEqual(rc, 2)
         self.assertLess(time.time() - started, 5)
         self.assertIn("phone closed the connection", err.getvalue())
@@ -188,7 +190,7 @@ class PipelineTest(unittest.TestCase):
         err = io.StringIO()
         started = time.time()
         with redirect_stderr(err):
-            rc = runner.run_pipeline(sender, cat, cat, "127.0.0.1", port, b'{"v":1}\n', stall_timeout=1.5)
+            rc = runner.run_pipeline(sender, cat, cat, cat, "127.0.0.1", port, b'{"v":1}\n', stall_timeout=1.5)
         self.assertEqual(rc, 2)
         self.assertLess(time.time() - started, 6)
         self.assertIn("phone stopped responding", err.getvalue())
@@ -198,7 +200,7 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(stop, phone)
         err = io.StringIO()
         with redirect_stderr(err):
-            rc = runner.run_pipeline(["sh", "-c", "exit 3"], ["cat"], ["sh", "-c", "cat > /dev/null"],
+            rc = runner.run_pipeline(["sh", "-c", "exit 3"], ["cat"], ["cat"], ["sh", "-c", "cat > /dev/null"],
                                      "127.0.0.1", port, b'{"v":1}\n')
         self.assertEqual(rc, 3)
         self.assertIn("video download failed", err.getvalue())

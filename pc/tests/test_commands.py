@@ -1,8 +1,13 @@
 import json
+import select
+import shutil
+import subprocess
+import tempfile
+import time
 import unittest
 from fractions import Fraction
 
-from yt4klib.commands import config_line, mpv_cmd, muxer_cmd, sender_cmd, ytdlp_cmd
+from yt4klib.commands import config_line, mpv_cmd, muxer_cmd, sender_cmd, stamper_cmd, ytdlp_cmd
 from yt4klib.formats import Selection
 
 
@@ -29,12 +34,21 @@ class CommandsTest(unittest.TestCase):
     def test_sender_cmd_without_start_has_no_seek(self):
         self.assertNotIn("-ss", sender_cmd(sel(), 0.0))
 
-    def test_muxer_uses_source_fps(self):
+    def test_stamper_uses_source_fps(self):
         for fps, text in [(Fraction(30), "30"), (Fraction(60000, 1001), "60000/1001")]:
             with self.subTest(fps=fps):
-                cmd = muxer_cmd(sel(fps=fps), 0.0)
+                cmd = stamper_cmd(fps)
                 self.assertEqual(cmd[cmd.index("-framerate") + 1], text)
                 self.assertLess(cmd.index("-framerate"), cmd.index("pipe:0"))
+                self.assertEqual(cmd[cmd.index("-f") + 1], "hevc")
+                self.assertIn(f"setts=ts=N*{fps.denominator}/{fps.numerator}/TB", cmd)
+                self.assertEqual(cmd[cmd.index("-f", cmd.index("pipe:0")) + 1], "nut")
+
+    def test_muxer_reads_stamped_video(self):
+        cmd = muxer_cmd(sel(), 0.0)
+        self.assertEqual(cmd[cmd.index("-f") + 1], "nut")
+        self.assertLess(cmd.index("-f"), cmd.index("pipe:0"))
+        self.assertNotIn("-framerate", cmd)
 
     def test_muxer_with_audio(self):
         cmd = muxer_cmd(sel(), 30.0)
@@ -81,3 +95,35 @@ class CommandsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class MuxStreamingTest(unittest.TestCase):
+    """Regression: raw HEVC has no timestamps, so ffmpeg 7 holds the video back until EOF when it is
+    muxed with audio. The stamper must make the muxer stream while the phone is still sending."""
+
+    def test_video_flows_through_muxer_before_input_ends(self):
+        with tempfile.TemporaryDirectory() as d:
+            video, audio = f"{d}/v.hevc", f"{d}/a.mka"
+            gen = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi"]
+            subprocess.run([*gen, "-i", "testsrc2=size=320x240:rate=60", "-frames:v", "180",
+                            "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none:bframes=0",
+                            "-f", "hevc", video], check=True)
+            subprocess.run([*gen, "-i", "sine=duration=30", "-c:a", "flac", audio], check=True)
+            payload = open(video, "rb").read()
+
+            s = sel(fps=Fraction(60), audio=audio)
+            stamper = subprocess.Popen(stamper_cmd(s.fps), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            muxer = subprocess.Popen(muxer_cmd(s, 0.0), stdin=stamper.stdout, stdout=subprocess.PIPE)
+            stamper.stdout.close()
+            self.addCleanup(lambda: [p.kill() or p.wait() for p in (stamper, muxer)])
+            stamper.stdin.write(payload)
+            stamper.stdin.flush()  # stdin stays open: the phone is still "sending"
+
+            out = b""
+            deadline = time.time() + 15
+            while len(out) < len(payload) // 2 and time.time() < deadline:
+                if select.select([muxer.stdout], [], [], 0.5)[0]:
+                    out += muxer.stdout.read1(1 << 16)
+            self.assertGreaterEqual(len(out), len(payload) // 2,
+                                    f"muxer held the video back: {len(out)} of {len(payload)} bytes out")
