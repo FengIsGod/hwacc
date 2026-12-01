@@ -96,7 +96,11 @@ def handle(conn: socket.socket, close_after: int | None, hang_after: int | None)
     proc.stdin.close()
     out.join()
     proc.wait()
-    conn.close()
+
+
+def serve(conn: socket.socket, close_after: int | None, hang_after: int | None) -> None:
+    with conn:  # closing after reset() sends the RST
+        handle(conn, close_after, hang_after)
 
 
 def main() -> None:
@@ -111,7 +115,7 @@ def main() -> None:
     srv.listen(4)
     while True:
         conn, _ = srv.accept()
-        threading.Thread(target=lambda c=conn: handle(c, args.close_after, args.hang_after), daemon=True).start()
+        threading.Thread(target=serve, args=(conn, args.close_after, args.hang_after), daemon=True).start()
 
 
 if __name__ == "__main__":
