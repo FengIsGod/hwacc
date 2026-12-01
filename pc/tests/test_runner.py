@@ -52,26 +52,26 @@ def start_fake_phone(*extra):
 
 
 class CheckTest(unittest.TestCase):
-    def test_check_reports_missing_iproxy(self):
-        which = lambda name: None if name in ("iproxy", "idevice_id") else f"/usr/bin/{name}"
-        problems = runner.check(which=which, run=mock.Mock(), probe=lambda h, p: True)
-        text = "\n".join(problems)
-        self.assertIn("iproxy", text)
-        self.assertIn("sudo apt install libusbmuxd-tools libimobiledevice-utils", text)
+    def test_check_reports_usbmuxd_not_running(self):
+        def devices():
+            raise FileNotFoundError("/var/run/usbmuxd")
+        problems = runner.check(which=lambda n: f"/usr/bin/{n}", devices=devices, probe=lambda h, p: True)
+        self.assertIn("sudo apt install usbmuxd", "\n".join(problems))
 
     def test_check_reports_no_device(self):
-        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""))
-        problems = runner.check(which=lambda n: f"/usr/bin/{n}", run=run, probe=lambda h, p: True)
+        problems = runner.check(which=lambda n: f"/usr/bin/{n}", devices=lambda: [], probe=lambda h, p: True)
         self.assertIn("connect the iPhone", "\n".join(problems))
 
     def test_check_reports_app_not_reachable(self):
-        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="00008150-ABC\n", stderr=""))
-        problems = runner.check(which=lambda n: f"/usr/bin/{n}", run=run, probe=lambda h, p: False)
+        problems = runner.check(which=lambda n: f"/usr/bin/{n}", devices=lambda: [7], probe=lambda h, p: False)
         self.assertIn("open the HWAcc app", "\n".join(problems))
 
     def test_check_ok(self):
-        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="00008150-ABC\n", stderr=""))
-        self.assertEqual(runner.check(which=lambda n: f"/usr/bin/{n}", run=run, probe=lambda h, p: True), [])
+        self.assertEqual(runner.check(which=lambda n: f"/usr/bin/{n}", devices=lambda: [7], probe=lambda h, p: True), [])
+
+    def test_check_does_not_need_iproxy(self):
+        which = lambda n: None if n in ("iproxy", "idevice_id") else f"/usr/bin/{n}"
+        self.assertEqual(runner.check(which=which, devices=lambda: [7], probe=lambda h, p: True), [])
 
 
 class YtdlpConfigTest(unittest.TestCase):
@@ -124,7 +124,6 @@ class CliTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(runner, "fetch_info", return_value=info), \
              mock.patch.object(runner, "check", return_value=[]), \
-             mock.patch.object(runner, "ensure_iproxy", return_value=None), \
              redirect_stdout(out), redirect_stderr(err):
             rc = cli.main(["https://youtu.be/x"])
         self.assertEqual(rc, 1)
