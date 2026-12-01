@@ -45,6 +45,9 @@ final class Transcoder {
     private let fps: Double
 
     private let inFlight = DispatchSemaphore(value: maxInFlight)
+    /// All VTCompressionSessionEncodeFrame calls happen here — never inside a VT output handler,
+    /// where re-entering VideoToolbox can deadlock it.
+    private let encodeQueue = DispatchQueue(label: "hwacc.encode")
     private let lock = NSLock()
     private var encoder: VTCompressionSession?
     private var submitTimes: [Int64: CFTimeInterval] = [:]
@@ -183,8 +186,16 @@ final class Transcoder {
     func finish() {
         VTDecompressionSessionFinishDelayedFrames(decoder)
         VTDecompressionSessionWaitForAsynchronousFrames(decoder)
-        lock.lock(); let enc = encoder; lock.unlock()
-        if let enc { VTCompressionSessionCompleteFrames(enc, untilPresentationTimeStamp: .invalid) }
+        drainEncoder()
+    }
+
+    /// Waits until every queued encode (and any retry queued by the encoder) has completed.
+    private func drainEncoder() {
+        for _ in 0 ..< 3 {
+            encodeQueue.sync {}
+            lock.lock(); let enc = encoder; lock.unlock()
+            if let enc { VTCompressionSessionCompleteFrames(enc, untilPresentationTimeStamp: .invalid) }
+        }
     }
 
     /// Thread-safe. Makes submit() throw and output() stop; in-flight VT work drains in shutdown().
@@ -200,10 +211,8 @@ final class Transcoder {
         let enc = encoder
         lock.unlock()
         VTDecompressionSessionWaitForAsynchronousFrames(decoder)
-        if let enc {
-            VTCompressionSessionCompleteFrames(enc, untilPresentationTimeStamp: .invalid)
-            VTCompressionSessionInvalidate(enc)
-        }
+        drainEncoder()
+        if let enc { VTCompressionSessionInvalidate(enc) }
         VTDecompressionSessionInvalidate(decoder)
         lock.lock(); invalidated = true; lastGood = nil; lock.unlock()
         // Sends cancelled with the connection may never complete; leave the semaphore at or above
@@ -228,7 +237,7 @@ final class Transcoder {
             drop(pts)
             return
         }
-        encode(buffer, pts: pts, duration: duration, retried: false)
+        encodeQueue.async { [self] in encode(buffer, pts: pts, duration: duration, retried: false) }
     }
 
     private func encode(_ buffer: CVPixelBuffer, pts: CMTime, duration: CMTime, retried: Bool) {
@@ -240,7 +249,8 @@ final class Transcoder {
             ) { [weak self] status, flags, sample in
                 guard let self else { return }
                 if status == noErr, flags.contains(.frameDropped), !retried, !self.isAborted {
-                    self.encode(buffer, pts: pts, duration: duration, retried: true) // keep frame count exact
+                    self.stats.post("encoder dropped a frame, retrying") // keep frame count exact
+                    self.encodeQueue.async { self.encode(buffer, pts: pts, duration: duration, retried: true) }
                     return
                 }
                 self.encoded(status: status, flags: flags, sample: sample, pts: pts)
@@ -278,7 +288,9 @@ final class Transcoder {
             let s = VTSessionSetProperty(session, key: key, value: value)
             if s != noErr { stats.post("encoder property \(key) not set (\(s))") }
         }
-        set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
+        // RealTime=false: the PC feeds faster than real time until mpv's cache is full, and a
+        // real-time encoder drops frames when that happens. Pacing comes from backpressure instead.
+        set(kVTCompressionPropertyKey_RealTime, kCFBooleanFalse)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_ProfileLevel,

@@ -91,7 +91,13 @@ final class Session {
             if isComplete { throw SessionError.closedEarly }
             receive() // only ask for more after this chunk is in the pipeline
         } catch {
-            if !isCancelled { stats.error("\(error)") }
+            if isCancelled {
+                // replaced by a newer connection: not an error
+            } else if config == nil {
+                stats.post("connection closed before any data (probe)") // yt4k --check / port probes
+            } else {
+                stats.error("\(error)")
+            }
             close()
         }
     }

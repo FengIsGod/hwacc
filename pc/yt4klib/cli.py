@@ -19,6 +19,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-height", type=int, default=2160, help="highest resolution to pick (default 2160)")
     ap.add_argument("--check", action="store_true", help="check tools, USB and the app")
     ap.add_argument("--selftest", action="store_true", help="measure the iPhone with a 4K60 test clip")
+    ap.add_argument("--log", action="store_true", help="print the HWAcc app's status and log")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5555)
     return ap
@@ -27,6 +28,17 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     ap = _parser()
     args = ap.parse_args(argv)
+    if args.log:
+        proxy = runner.ensure_iproxy(runner.LOG_PORT, args.host) if args.host in ("127.0.0.1", "localhost") else None
+        try:
+            print(runner.fetch_log(args.host, runner.LOG_PORT), end="")
+            return 0
+        except OSError as e:
+            print(f"yt4k: cannot read the app log ({e}): is HWAcc open and the iPhone connected?", file=sys.stderr)
+            return 1
+        finally:
+            if proxy is not None:
+                proxy.terminate()
     if not (args.check or args.selftest or args.url):
         ap.print_usage(sys.stderr)
         return 2

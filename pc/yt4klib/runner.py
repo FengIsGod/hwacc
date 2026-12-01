@@ -81,6 +81,18 @@ def check(which=shutil.which, run=subprocess.run, probe=probe_app,
     return problems
 
 
+LOG_PORT = 5556
+
+
+def fetch_log(host: str, port: int = LOG_PORT, timeout: float = 5) -> str:
+    """Read the HWAcc app's status + log text (the app closes the connection when done)."""
+    chunks = []
+    with socket.create_connection((host, port), timeout=timeout) as s:
+        while data := s.recv(65536):
+            chunks.append(data)
+    return b"".join(chunks).decode("utf-8", "replace")
+
+
 def ytdlp_extra_args(conf: Path = YTDLP_CONF) -> list[str]:
     return ["--config-locations", str(conf)] if conf.exists() else []
 

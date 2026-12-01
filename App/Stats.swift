@@ -73,6 +73,17 @@ final class Stats: ObservableObject {
         thermal = ProcessInfo.processInfo.thermalState
     }
 
+    /// Plain-text status + log for `yt4k --log`.
+    func snapshotText() -> String {
+        var lines = [
+            "State: \(state)", "Source: \(source)", "Errors: \(errors)", "Dropped frames: \(dropped)",
+            String(format: "Input: %.1f fps  Output: %.1f fps  Latency: %.0f ms  Out: %.1f Mbps", inFPS, outFPS, latencyMs, outMbps),
+            "Thermal: \(thermal.label)", "--- log (oldest first) ---",
+        ]
+        lines += log
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     // Helpers callable from any thread.
     nonisolated func post(_ line: String) {
         Task { @MainActor in self.append(line) }
