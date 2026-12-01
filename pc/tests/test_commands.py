@@ -3,6 +3,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from fractions import Fraction
@@ -59,6 +60,14 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-f", cmd.index("pipe:0")) + 1], "matroska")
         self.assertEqual(cmd[-1], "pipe:1")
 
+    def test_local_inputs_get_no_http_options(self):
+        local = Selection(video_url="/tmp/v.ivf", video_headers={"User-Agent": "UA"}, audio_url="/tmp/a.mka",
+                          audio_headers={"User-Agent": "UA"}, fps=Fraction(60), width=1, height=1, hdr=False,
+                          title="T")
+        for cmd in (sender_cmd(local, 0.0), muxer_cmd(local, 0.0)):
+            self.assertNotIn("-headers", cmd)
+            self.assertNotIn("-reconnect", cmd)
+
     def test_muxer_without_audio(self):
         for cmd in (muxer_cmd(sel(audio=None), 0.0), muxer_cmd(sel(), 0.0, audio=False)):
             self.assertNotIn("1:a", cmd)
@@ -111,7 +120,8 @@ class MuxStreamingTest(unittest.TestCase):
                             "-f", "hevc", video], check=True)
             subprocess.run([*gen, "-i", "sine=duration=30", "-c:a", "flac", audio], check=True)
             # ffmpeg probes ~5 MB before it starts (≈1 s of real 4K); Annex B streams concatenate.
-            clip = open(video, "rb").read()
+            with open(video, "rb") as f:
+                clip = f.read()
             payload = clip * (6_000_000 // len(clip) + 1)
 
             s = sel(fps=Fraction(60), audio=audio)
@@ -119,8 +129,14 @@ class MuxStreamingTest(unittest.TestCase):
             muxer = subprocess.Popen(muxer_cmd(s, 0.0), stdin=stamper.stdout, stdout=subprocess.PIPE)
             stamper.stdout.close()
             self.addCleanup(lambda: [p.kill() or p.wait() for p in (stamper, muxer)])
-            stamper.stdin.write(payload)
-            stamper.stdin.flush()  # stdin stays open: the phone is still "sending"
+
+            def feed():  # stdin stays open afterwards: the phone is still "sending"
+                try:
+                    stamper.stdin.write(payload)
+                    stamper.stdin.flush()
+                except BrokenPipeError:
+                    pass
+            threading.Thread(target=feed, daemon=True).start()
 
             out = b""
             deadline = time.time() + 15

@@ -7,8 +7,9 @@ from .formats import Selection
 FFMPEG = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning"]
 
 
-def _headers(h: dict[str, str]) -> list[str]:
-    if not h:
+def _headers(h: dict[str, str], url: str | None) -> list[str]:
+    """HTTP headers (ffmpeg rejects -headers for local files)."""
+    if not h or not url or not url.startswith(("http://", "https://")):
         return []
     return ["-headers", "".join(f"{k}: {v}\r\n" for k, v in h.items())]
 
@@ -31,7 +32,8 @@ def ytdlp_cmd(url: str, extra: list[str]) -> list[str]:
 
 def sender_cmd(sel: Selection, start: float) -> list[str]:
     """AV1 video stream → raw IVF on stdout (no re-encoding)."""
-    return [*FFMPEG, *_net(sel.video_url), *_headers(sel.video_headers), *_seek(start), "-i", sel.video_url,
+    return [*FFMPEG, *_net(sel.video_url), *_headers(sel.video_headers, sel.video_url), *_seek(start),
+            "-i", sel.video_url,
             "-map", "0:v:0", "-c:v", "copy", "-f", "ivf", "pipe:1"]
 
 
@@ -50,7 +52,7 @@ def muxer_cmd(sel: Selection, start: float, audio: bool = True) -> list[str]:
     use_audio = audio and sel.audio_url is not None
     cmd = [*FFMPEG, "-f", "nut", "-i", "pipe:0"]
     if use_audio:
-        cmd += [*_net(sel.audio_url), *_headers(sel.audio_headers), *_seek(start), "-i", sel.audio_url]
+        cmd += [*_net(sel.audio_url), *_headers(sel.audio_headers, sel.audio_url), *_seek(start), "-i", sel.audio_url]
     cmd += ["-map", "0:v"]
     if use_audio:
         cmd += ["-map", "1:a"]
@@ -64,7 +66,7 @@ def mpv_cmd(title: str) -> list[str]:
 
 def probe_cmd(sel: Selection, start: float) -> list[str]:
     """ffprobe: exact frame rate + time of the keyframe a stream-copy seek to `start` lands on."""
-    return ["ffprobe", "-v", "error", *_net(sel.video_url), *_headers(sel.video_headers),
+    return ["ffprobe", "-v", "error", *_net(sel.video_url), *_headers(sel.video_headers, sel.video_url),
             "-select_streams", "v:0", "-read_intervals", f"{start}%+#1", "-skip_frame", "nokey",
             "-show_entries", "stream=r_frame_rate:frame=pts_time", "-of", "json", sel.video_url]
 
