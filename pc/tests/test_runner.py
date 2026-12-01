@@ -94,6 +94,29 @@ class ProbeParseTest(unittest.TestCase):
         self.assertEqual(runner.parse_probe("not json", Fraction(30), 0.0), (Fraction(30), 0.0))
 
 
+class FetchLogTest(unittest.TestCase):
+    def test_fetch_log_reads_until_close(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _ = srv.accept()
+            with conn:
+                conn.sendall("State: Transcoding\n".encode())
+                conn.sendall("12:00:01 ERROR: boom\n".encode())
+            srv.close()
+
+        import threading
+        threading.Thread(target=serve, daemon=True).start()
+        self.assertEqual(runner.fetch_log("127.0.0.1", port), "State: Transcoding\n12:00:01 ERROR: boom\n")
+
+    def test_fetch_log_unreachable(self):
+        with self.assertRaises(OSError):
+            runner.fetch_log("127.0.0.1", free_port(), timeout=1)
+
+
 class CliTest(unittest.TestCase):
     def test_no_av1_prints_message_without_traceback(self):
         info = {"title": "x", "formats": [{"format_id": "299", "vcodec": "avc1.64002a", "acodec": "none",
