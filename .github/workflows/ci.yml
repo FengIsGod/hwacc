@@ -1,0 +1,28 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  swift-linux:
+    runs-on: ubuntu-latest
+    container: swift:6.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null
+      - name: Make test fixtures
+        run: if [ -f scripts/make-fixtures.sh ]; then bash scripts/make-fixtures.sh; fi
+      - name: swift test
+        run: swift test --package-path HWCore
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg x265 >/dev/null
+      - name: Make test fixtures
+        run: if [ -f scripts/make-fixtures.sh ]; then bash scripts/make-fixtures.sh; fi
+      - name: unittest
+        run: if [ -d pc/tests ]; then cd pc && python3 -m unittest discover -s tests -v; else echo "no pc tests yet"; fi

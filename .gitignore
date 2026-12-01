@@ -1,0 +1,8 @@
+.superpowers/
+.build/
+build/
+*.xcodeproj/
+*.ipa
+__pycache__/
+HWCore/Tests/HWCoreTests/Fixtures/*
+!HWCore/Tests/HWCoreTests/Fixtures/.gitkeep
