@@ -1,4 +1,4 @@
-"""Process plumbing for yt4k: iproxy, health checks, the transcode pipeline, selftest."""
+"""Process plumbing for yt4k: usbmuxd connections, health checks, the transcode pipeline, selftest."""
 import json
 import shutil
 import socket
@@ -36,7 +36,7 @@ def open_conn(host: str, port: int, timeout: float = 5) -> socket.socket:
 
 
 def probe_app(host: str, port: int, wait: float = 0.7) -> bool:
-    """True if the HWAcc app accepts and holds a connection (iproxy alone closes it at once)."""
+    """True if the HWAcc app accepts and holds a connection."""
     try:
         s = open_conn(host, port, timeout=2)
     except OSError:
