@@ -48,7 +48,7 @@ def select_formats(info: dict, want_hdr: bool, max_height: int = 2160) -> Select
             f"{max_height}p, so the iPhone can't help. Play it with plain mpv (H.264) instead.")
 
     def video_key(f):
-        return (f.get("height") or 0, f.get("fps") or 0, _is_hdr(f) == want_hdr, f.get("tbr") or 0)
+        return (f.get("height") or 0, _is_hdr(f) == want_hdr, f.get("fps") or 0, f.get("tbr") or 0)
 
     video = max(videos, key=video_key)
 
