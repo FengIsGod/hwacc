@@ -151,9 +151,9 @@ def _teardown(procs: list[subprocess.Popen], sock: socket.socket) -> None:
                     pass
 
 
-def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
+def run_pipeline(sender: list[str], stamper: list[str], muxer: list[str], player: list[str],
                  host: str, port: int, config: bytes, stall_timeout: float = 10.0) -> int:
-    """sender (IVF) → phone → muxer (HEVC + audio → mkv) → player.
+    """sender (IVF) → phone → stamper (HEVC → timestamped) → muxer (+ audio → mkv) → player.
     Returns the player's exit code; 2 if the phone closed or stopped responding; 3 if the video
     download failed; 130 on Ctrl-C."""
     sock = open_conn(host, port, timeout=5)
@@ -162,8 +162,11 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
     try:
         sender_p = subprocess.Popen(sender, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         procs.append(sender_p)
-        muxer_p = subprocess.Popen(muxer, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        stamper_p = subprocess.Popen(stamper, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        procs.append(stamper_p)
+        muxer_p = subprocess.Popen(muxer, stdin=stamper_p.stdout, stdout=subprocess.PIPE)
         procs.append(muxer_p)
+        stamper_p.stdout.close()  # the muxer owns it now
         player_p = subprocess.Popen(player, stdin=muxer_p.stdout)
         procs.append(player_p)
         muxer_p.stdout.close()  # the player owns it now
@@ -196,7 +199,7 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
                     state["recv_since"] = None
                     if not data:
                         break
-                    muxer_p.stdin.write(data)  # blocks while mpv is paused: that is not a stall
+                    stamper_p.stdin.write(data)  # blocks while mpv is paused: that is not a stall
                 if not state["uploaded"]:
                     state["early"] = True
             except BrokenPipeError:
@@ -205,7 +208,7 @@ def run_pipeline(sender: list[str], muxer: list[str], player: list[str],
                 state["early"] = True
             finally:
                 try:
-                    muxer_p.stdin.close()
+                    stamper_p.stdin.close()
                 except OSError:
                     pass
 

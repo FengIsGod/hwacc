@@ -4,7 +4,7 @@ import dataclasses
 import sys
 
 from . import runner
-from .commands import config_line, mpv_cmd, muxer_cmd, sender_cmd
+from .commands import config_line, mpv_cmd, muxer_cmd, sender_cmd, stamper_cmd
 from .formats import NoAV1Error, select_formats
 from .timeparse import parse_start
 
@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         if start > 0 and abs(keyframe - start) > 0.01:
             print(f"yt4k: starting at the keyframe at {keyframe:.2f} s")
         config = config_line(bitrate=args.bitrate * 1_000_000, fps=sel.fps)
-        return runner.run_pipeline(sender_cmd(sel, keyframe), muxer_cmd(sel, keyframe), mpv_cmd(sel.title),
-                                   args.host, args.port, config)
+        return runner.run_pipeline(sender_cmd(sel, keyframe), stamper_cmd(sel.fps), muxer_cmd(sel, keyframe),
+                                   mpv_cmd(sel.title), args.host, args.port, config)
     except KeyboardInterrupt:
         return 130

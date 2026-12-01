@@ -35,10 +35,20 @@ def sender_cmd(sel: Selection, start: float) -> list[str]:
             "-map", "0:v:0", "-c:v", "copy", "-f", "ivf", "pipe:1"]
 
 
+def stamper_cmd(fps: Fraction) -> list[str]:
+    """HEVC Annex B from the phone → NUT with a timestamp on every frame.
+
+    Raw HEVC carries no timestamps. Muxed directly with audio, ffmpeg 7's scheduler cannot order
+    the video against the audio and holds all video back until the phone closes. The phone never
+    reorders frames, so frame N is shown (and decoded) at N / fps."""
+    return [*FFMPEG, "-f", "hevc", "-framerate", str(fps), "-i", "pipe:0", "-map", "0:v", "-c", "copy",
+            "-bsf:v", f"setts=ts=N*{fps.denominator}/{fps.numerator}/TB", "-f", "nut", "pipe:1"]
+
+
 def muxer_cmd(sel: Selection, start: float, audio: bool = True) -> list[str]:
-    """HEVC Annex B from the phone on stdin + audio → Matroska on stdout."""
+    """Timestamped video from the stamper on stdin + audio → Matroska on stdout."""
     use_audio = audio and sel.audio_url is not None
-    cmd = [*FFMPEG, "-f", "hevc", "-framerate", str(sel.fps), "-i", "pipe:0"]
+    cmd = [*FFMPEG, "-f", "nut", "-i", "pipe:0"]
     if use_audio:
         cmd += [*_net(sel.audio_url), *_headers(sel.audio_headers), *_seek(start), "-i", sel.audio_url]
     cmd += ["-map", "0:v"]
